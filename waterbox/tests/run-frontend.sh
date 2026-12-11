@@ -6,7 +6,9 @@
 # whole System RAM domain to be byte-identical to the native reference. Then
 # prove a machine-shaping setting arrives (videoStandard=pal1 builds a
 # different machine that still matches ITS native reference), and that the
-# package's keybinds become the frontend's defaults.
+# package's keybinds become the frontend's defaults, and that a state stored
+# after frames run without drawing (as Chimera's Turbo seek runs them) is the
+# one stored after them drawn.
 #
 # Usage: ./run-frontend.sh [--chimera-root <path>] [--frames N]
 set -u
@@ -130,6 +132,21 @@ elif cmp -s "$work/native.base.ram.bin" "$work/base.ram.bin"; then
 	report "disc:frontend" PASS "$frames frames, System RAM identical to the native reference"
 else
 	report "disc:frontend" FAIL "System RAM differs from the native reference"
+fi
+
+# --- a Turbo seek runs frames without drawing them and stores states on the
+# way: each must be the same bytes as a state stored after the same frames
+# drawn (Chimera's turbo states check, on a 300-frame movie of the test disc) ---
+fwarg="panafz1.bin=$work/panafz1.bin"
+if "$crun" --project "$work/projects/base.chimeraProject" "$package" --firmware "$fwarg" \
+		--frames 300 --record "$work/turbo.movie.txt" > "$work/turbo.log" 2>&1 &&
+	"$crun" --new-project "$work/projects/turbo.chimeraProject" "$package" "$work/projects/fake.iso" \
+		"$work/turbo.movie.txt" --firmware "$fwarg" >> "$work/turbo.log" 2>&1 &&
+	"$crun" --project "$work/projects/turbo.chimeraProject" "$package" --firmware "$fwarg" \
+		--check-turbo-states 100,200,300 >> "$work/turbo.log" 2>&1; then
+	report "turbo-states" PASS "states at frames 100, 200 and 300 are the same bytes drawn or not"
+else
+	report "turbo-states" FAIL "$(grep -m1 'differs\|^chimera-run' "$work/turbo.log") (see tests/work/turbo.log)"
 fi
 
 # --- a machine-shaping setting must reach the guest through the frontend ---

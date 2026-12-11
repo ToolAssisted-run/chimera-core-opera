@@ -360,10 +360,25 @@ index 007980a..50ad478 100644
  
    /*
 diff --git a/libopera/opera_vdlp.c b/libopera/opera_vdlp.c
-index e052ed3..83b0816 100644
+index e052ed3..dfc4449 100644
 --- a/libopera/opera_vdlp.c
 +++ b/libopera/opera_vdlp.c
-@@ -824,6 +824,11 @@ tick_fba(const uint32_t fba_)
+@@ -28,7 +28,13 @@ typedef void(*vdlp_renderer_t)();
+ 
+ static vdlp_t               g_VDLP         = {0};
+ static void                *g_BUF          = NULL;
+-static void                *g_CURBUF       = NULL;
++/* chimera: where the VDLP is drawing is the ABI layer's
++   (waterbox/cinterface.c), in memory no savestate holds: only drawing moves
++   it, and every frame sets it again at line 5 before drawing anything. Kept
++   here, a frame run without drawing would leave a different state from a
++   frame drawn. */
++extern void                *chimera_vdlp_curbuf;
++#define g_CURBUF chimera_vdlp_curbuf
+ static vdlp_renderer_t      g_RENDERER     = NULL;
+ static uint32_t             g_FLAGS        = VDLP_FLAG_NONE;
+ static vdlp_pixel_format_e  g_PIXEL_FORMAT = VDLP_PIXEL_FORMAT_RGB565;
+@@ -824,6 +830,11 @@ tick_fba(const uint32_t fba_)
    return (fba_ + ((fba_ & 2) ? ((modulo << 2) - 2) : 2));
  }
  
@@ -375,7 +390,7 @@ index e052ed3..83b0816 100644
  static
  INLINE
  int
-@@ -860,7 +865,14 @@ opera_vdlp_process_line(int line_)
+@@ -860,7 +871,14 @@ opera_vdlp_process_line(int line_)
    if(madam_clut_dma_enabled() && (g_VDLP.line_cnt <= 0))
      vdlp_process_vdl_entry();
  
@@ -517,10 +532,32 @@ index 27e7f9d..3ffed04 100644
    draw_crosshairs_if_enabled();
  
 diff --git a/opera_lr_opts.c b/opera_lr_opts.c
-index 1236fcf..11cdb9a 100644
+index 1236fcf..6ea2fd8 100644
 --- a/opera_lr_opts.c
 +++ b/opera_lr_opts.c
-@@ -276,6 +276,16 @@ opera_lr_opts_get_bios(opera_lr_opts_t *opts_)
+@@ -196,6 +196,8 @@ opera_lr_opts_set_mem_cfg(opera_lr_opts_t const *opts_)
+   g_OPTS.mem_cfg = opts_->mem_cfg;
+ }
+ 
++void *chimera_video_buffer(size_t bytes_); /* chimera: waterbox/cinterface.c */
++
+ static
+ void
+ opera_lr_opts_get_video_buffer(opera_lr_opts_t *opts_)
+@@ -221,7 +223,11 @@ opera_lr_opts_set_video_buffer(opera_lr_opts_t const *opts_)
+    */
+   size = (opera_region_max_width() * opera_region_max_height() * 4);
+ 
+-  g_OPTS.video_buffer = (uint32_t*)calloc(size,sizeof(uint32_t));
++  /* chimera: the picture is memory no savestate holds, which the ABI layer
++     (waterbox/cinterface.c) gives once and keeps across resets: only drawing
++     writes it, and a frame run without drawing must leave the state a frame
++     drawn leaves */
++  g_OPTS.video_buffer = (uint32_t*)chimera_video_buffer(size * sizeof(uint32_t));
+ 
+   opera_vdlp_set_video_buffer(g_OPTS.video_buffer);
+ }
+@@ -276,6 +282,16 @@ opera_lr_opts_get_bios(opera_lr_opts_t *opts_)
        opts_->bios = bios;
        return;
      }
@@ -537,3 +574,13 @@ index 1236fcf..11cdb9a 100644
  }
  
  static
+@@ -797,8 +813,7 @@ opera_lr_opts_reset()
+ 
+   opts = g_OPTS;
+ 
+-  if(g_OPTS.video_buffer)
+-    free(g_OPTS.video_buffer);
++  /* chimera: the picture is the ABI layer's, kept for the next one */
+ 
+   opera_lr_dsp_destroy();
+ 

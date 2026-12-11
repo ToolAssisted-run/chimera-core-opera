@@ -189,3 +189,45 @@ run that never swapped already shows the second disc.
 disc-2 opponent from disc 1). What the console does there is the same dipir,
 so the same reboot is expected; whether the game then resumes where it asked
 (the manual says either disc can start it) is what the user's test will show.
+
+## The pictures are in no savestate (2026-12-11)
+
+With Turbo seek on, Chimera runs the frames of a seek without drawing them
+(`SetRenderingEnabled(0)`) and stores states on the way. A state stored after
+such frames was not the same bytes as one stored after the same frames drawn,
+though the machine was the same, and TAStudio's check of its stored states
+called it bad. Chimera's check (`chimera-run --check-turbo-states`) named
+three places, all of them the picture:
+
+- `g_videoOut`, the picture handed to Chimera, written only on frames drawn;
+- the VDLP's picture, which the libretro layer allocated on the heap, written
+  only on frames drawn (the check gives its address, not a name);
+- `g_CURBUF`, where in that picture the VDLP is drawing, which only drawing
+  moves.
+
+What changed:
+
+- `g_videoOut` is `ECL_INVISIBLE`. Every frame drawn writes it again.
+- In the hooks patch, the VDLP's picture comes from the adapter
+  (`chimera_video_buffer`, `alloc_invisible`), once, and is kept across the
+  console's resets, which ask for it again (zeroed, as the `calloc` it
+  replaces). The renderer writes every visible line of a drawn frame, black
+  when video DMA is off, and nothing reads it back but the copy to
+  `g_videoOut`.
+- `g_CURBUF` is the adapter's `chimera_vdlp_curbuf`, `ECL_INVISIBLE`: every
+  frame sets it at line 5 before drawing anything.
+- The picture's size is worked out on every frame, drawn or not; it stays in
+  the state.
+
+Nothing the game can read changed. A state stored while playing (every frame
+drawn) is smaller: 753,150 to 134,656 bytes at frame 299 of the test disc,
+3,046,934 to 2,428,440 bytes at frame 800 of Doom.
+
+`waterbox/tests/run-frontend.sh` runs the check (`turbo-states`, frames 100,
+200 and 300 of a 300-frame movie of the test disc), as every core's test
+script does (Chimera's docs/gates.md). The test disc's picture stays black
+with the dummy BIOS, but the check still failed there before the change,
+naming all three places, and failed again with `g_videoOut` put back into
+the state. With the real panafz1 BIOS (not in CI) it passed at frames 300,
+800 and 1499 of an idle movie on Doom, whose picture changes, and on Out of
+this World.

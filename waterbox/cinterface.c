@@ -20,6 +20,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <emulibc.h>
@@ -124,8 +125,37 @@ static uint8_t g_trayWasOpen;
  * over per refresh; the ABI serves a packed opaque copy ---- */
 #define VID_MAX_W 640
 #define VID_MAX_H 576
-static uint32_t g_videoOut[VID_MAX_W * VID_MAX_H];
+/* The pictures are in no savestate: a Turbo seek runs frames without drawing
+ * them, and a state stored on the way must be the same bytes as one stored
+ * after the same frames drawn. Every frame drawn writes them again and
+ * nothing reads them back, so they are only output. The size stays in the
+ * state and is worked out on every frame, drawn or not. */
+ECL_INVISIBLE static uint32_t g_videoOut[VID_MAX_W * VID_MAX_H];
 static int g_vwidth = 320, g_vheight = 240;
+
+/* The VDLP draws into a picture the libretro layer asks for here
+ * (patches/): memory no savestate holds, given once and kept across the
+ * console's resets, which ask again. */
+static void *g_vdlpPicture;
+static size_t g_vdlpPictureSize;
+void *chimera_video_buffer(size_t bytes)
+{
+	if (g_vdlpPicture == NULL)
+	{
+		g_vdlpPicture = alloc_invisible(bytes);
+		g_vdlpPictureSize = bytes;
+	}
+	if (g_vdlpPicture == NULL || bytes > g_vdlpPictureSize)
+	{
+		fprintf(stderr, "opera: no room for the picture (%zu bytes) in invisible memory\n", bytes);
+		abort();
+	}
+	memset(g_vdlpPicture, 0, bytes); /* as the calloc it replaces */
+	return g_vdlpPicture;
+}
+/* ...and where in it the VDLP is drawing, which every frame sets again at
+ * line 5 before drawing anything (patches/ makes opera_vdlp.c use this) */
+ECL_INVISIBLE void *chimera_vdlp_curbuf;
 
 static const uint32_t *g_lastFrame;
 
@@ -631,22 +661,25 @@ ECL_EXPORT void FrameAdvance(uint64_t packed)
 	else
 		retro_run();
 
-	/* In turbo the VDLP rendered nothing, so the buffer the callback handed
-	 * over holds the last frame that was drawn and there is nothing to copy. */
-	if (g_lastFrame != NULL && chimera_render_enabled)
+	/* The size is worked out on every frame, drawn or not: it is in the
+	 * state. In turbo the VDLP rendered nothing, so the buffer the callback
+	 * handed over holds the last frame that was drawn and there is nothing
+	 * to copy. */
+	if (g_lastFrame != NULL)
 	{
 		unsigned w = g_lastW <= VID_MAX_W ? g_lastW : VID_MAX_W;
 		unsigned h = g_lastH <= VID_MAX_H ? g_lastH : VID_MAX_H;
 		size_t spitch = g_lastPitch / 4;
-		for (unsigned y = 0; y < h; y++)
-		{
-			const uint32_t *s = g_lastFrame + (size_t)y * spitch;
-			uint32_t *d = g_videoOut + (size_t)y * w;
-			for (unsigned x = 0; x < w; x++)
-				d[x] = s[x] | 0xff000000u; /* opaque; the core leaves X alpha 0 */
-		}
 		g_vwidth = (int)w;
 		g_vheight = (int)h;
+		if (chimera_render_enabled)
+			for (unsigned y = 0; y < h; y++)
+			{
+				const uint32_t *s = g_lastFrame + (size_t)y * spitch;
+				uint32_t *d = g_videoOut + (size_t)y * w;
+				for (unsigned x = 0; x < w; x++)
+					d[x] = s[x] | 0xff000000u; /* opaque; the core leaves X alpha 0 */
+			}
 	}
 }
 
